@@ -1,3 +1,7 @@
+const BAOZI_SITE = "https://www.baozimh.com";
+const BAOZI_DOMAIN = "baozimh.com";
+const BAOZI_PAGE_LIMIT = 36;
+
 class Baozi extends ComicSource {
   // 此漫画源的名称
   name = "包子漫画";
@@ -5,7 +9,7 @@ class Baozi extends ComicSource {
   // 唯一标识符
   key = "baozi";
 
-  version = "1.1.6";
+  version = "1.1.7";
 
   minAppVersion = "1.0.0";
 
@@ -26,6 +30,7 @@ class Baozi extends ComicSource {
       title: "主域名",
       type: "select",
       options: [
+        { value: BAOZI_DOMAIN, text: "www.baozimh.com" },
         { value: "bzmgcn.com" },
         { value: "baozimhcn.com" },
         { value: "webmota.com" },
@@ -33,7 +38,7 @@ class Baozi extends ComicSource {
         { value: "twmanga.com" },
         { value: "dinnerku.com" },
       ],
-      default: "bzmgcn.com",
+      default: BAOZI_DOMAIN,
     },
     cdn_domains: {
       title: "图片资源站域名",
@@ -69,14 +74,37 @@ class Baozi extends ComicSource {
   get lang() {
     return this.loadSetting("language") || this.settings.language.default;
   }
+  get domain() {
+    return this.loadSetting("domains") || this.settings.domains.default;
+  }
+
   get baseUrl() {
-    let domain = this.loadSetting("domains") || this.settings.domains.default;
-    return `https://${this.lang}.${domain}`;
+    // These former Simplified Chinese hosts now redirect to www.baozimh.com.
+    if ([BAOZI_DOMAIN, "bzmgcn.com", "baozimhcn.com"].includes(this.domain)) {
+      return BAOZI_SITE;
+    }
+    return `https://${this.lang}.${this.domain}`;
+  }
+
+  checkResponse(res) {
+    if (res.status === 403 && res.body.includes('"challenge_required"')) {
+      throw new Error("包子漫画需要浏览器验证，请在漫画源设置中打开网页登入，等待包子漫画首页出现。");
+    }
+    if (res.status !== 200) throw new Error("包子漫画请求失败，HTTP " + res.status);
+  }
+
+  async get(url) {
+    const res = await Network.get(url);
+    this.checkResponse(res);
+    return res;
   }
 
   /// 账号
-  /// 设置为null禁用账号功能
   account = {
+    loginWithWebview: {
+      url: BAOZI_SITE + "/",
+      checkStatus: (url, title) => url === BAOZI_SITE + "/" && /^包子漫[畫画]/.test(title),
+    },
     /// 登录
     /// 返回任意值表示登录成功
     login: async (account, pwd) => {
@@ -92,31 +120,25 @@ class Baozi extends ComicSource {
         pwd +
         "\r\n------WebKitFormBoundaryFUNUxpOwyUaDop8s--\r\n"
       );
-      if (res.status !== 200) {
-        throw "Invalid status code: " + res.status;
-      }
+      this.checkResponse(res);
       let json = JSON.parse(res.body);
+      if (typeof json.data !== "string" || !json.data) {
+        throw new Error("包子漫画登入失败：" + (json.message || "服务器未返回登入凭据"));
+      }
       let token = json.data;
       Network.setCookies(this.baseUrl, [
         new Cookie({
           name: "TSID",
           value: token,
-          domain: this.loadSetting("domains") || this.settings.domains.default,
+          domain: this.baseUrl === BAOZI_SITE ? BAOZI_DOMAIN : this.domain,
         }),
       ]);
       return "ok";
     },
 
     // 退出登录时将会调用此函数
-    logout: function () {
-      Network.deleteCookies(
-        this.loadSetting("domains") || this.settings.domains.default
-      );
-    },
-
-    get registerWebsite() {
-      return `${this.baseUrl}/user/signup`;
-    },
+    logout: () => Network.deleteCookies(this.baseUrl),
+    registerWebsite: BAOZI_SITE + "/user/signup",
   };
 
   /// 解析漫画列表
@@ -158,10 +180,7 @@ class Baozi extends ComicSource {
       type: "singlePageWithMultiPart",
 
       load: async () => {
-        var res = await Network.get(this.baseUrl);
-        if (res.status !== 200) {
-          throw "Invalid status code: " + res.status;
-        }
+        const res = await this.get(this.baseUrl + "/");
         let document = new HtmlDocument(res.body);
         let parts = document.querySelectorAll("div.index-recommend-items");
         let result = {};
@@ -266,12 +285,9 @@ class Baozi extends ComicSource {
   /// 分类漫画页面, 即点击分类标签后进入的页面
   categoryComics = {
     load: async (category, param, options, page) => {
-      let res = await Network.get(
-        `${this.baseUrl}/api/bzmhq/amp_comic_list?type=${param}&region=${options[0]}&state=${options[1]}&filter=%2a&page=${page}&limit=36&language=${this.lang}&__amp_source_origin=${this.baseUrl}`
-      );
-      if (res.status !== 200) {
-        throw "Invalid status code: " + res.status;
-      }
+      const query = `type=${encodeURIComponent(param)}&region=${options[0]}&state=${options[1]}&filter=*&page=${page}&limit=${BAOZI_PAGE_LIMIT}`;
+      const locale = this.baseUrl === BAOZI_SITE ? "" : `&language=${this.lang}&__amp_source_origin=${encodeURIComponent(this.baseUrl)}`;
+      const res = await this.get(`${this.baseUrl}/api/bzmhq/amp_comic_list?${query}${locale}`);
       let maxPage = null;
       let json = JSON.parse(res.body);
       if (!json.next) {
@@ -296,10 +312,7 @@ class Baozi extends ComicSource {
   /// 搜索
   search = {
     load: async (keyword, options, page) => {
-      let res = await Network.get(`${this.baseUrl}/search?q=${keyword}`);
-      if (res.status !== 200) {
-        throw "Invalid status code: " + res.status;
-      }
+      const res = await this.get(`${this.baseUrl}/search?q=${encodeURIComponent(keyword)}`);
       let document = new HtmlDocument(res.body);
       let comics = document
         .querySelectorAll("div.comics-card")
@@ -343,10 +356,7 @@ class Baozi extends ComicSource {
     loadFolders: null,
     /// 加载漫画
     loadComics: async (page, folder) => {
-      let res = await Network.get(`${this.baseUrl}/user/my_bookshelf`);
-      if (res.status !== 200) {
-        throw "Invalid status code: " + res.status;
-      }
+      const res = await this.get(`${this.baseUrl}/user/bookshelf_direct`);
       let document = new HtmlDocument(res.body);
       function parseComic(e) {
         let title = e.querySelector("h4 > a").text.trim();
@@ -378,14 +388,47 @@ class Baozi extends ComicSource {
     },
   };
 
+  parseChapters(document) {
+    const containers = ["#chapter-items", "#chapters_other_list"];
+    const grouped = containers.flatMap((id) => document.querySelectorAll(id + " .comics-chapters > a"));
+    const links = grouped.length ? grouped : document.querySelectorAll(".comics-chapters > a").reverse();
+    const chapters = new Map();
+    for (const link of links) {
+      const href = link.attributes.href;
+      const section = href?.match(/[?&]section_slot=(\d+)(?:&|$)/);
+      const chapter = href?.match(/[?&]chapter_slot=(\d+)(?:&|$)/);
+      const slot = section && chapter ? [section[1], chapter[1]] : href?.match(/\/(\d+)_(\d+)\.html(?:[?#]|$)/)?.slice(1);
+      if (!slot) throw new Error("无法读取包子漫画章节链接：" + href);
+      const id = slot[0] === "0" ? slot[1] : slot.join("_");
+      chapters.set(id, link.text.trim());
+    }
+    if (!chapters.size) throw new Error("包子漫画详情页未返回章节目录");
+    return chapters;
+  }
+
+  chapterUrl(comicId, epId) {
+    const slot = /^(?:(\d+)_)?(\d+)$/.exec(epId);
+    if (!slot) throw new Error("包子漫画章节编号无效：" + epId);
+    const id = encodeURIComponent(comicId);
+    const section = slot[1] ?? "0";
+    return `${this.baseUrl}/user/page_direct?comic_id=${id}&section_slot=${section}&chapter_slot=${slot[2]}`;
+  }
+
+  chapterImageUrl(node) {
+    const url = node.attributes["data-src"] || node.attributes.src;
+    const match = /^(?:https?:)?\/\/([^/]+)(\/(?:w\d+\/)?[a-z]comic\/.+)$/i.exec(url);
+    if (!match) throw new Error("包子漫画图片地址格式异常：" + url);
+    const host = this.loadSetting("cdn_domains") || match[1];
+    const quality = this.loadSetting("image_quality");
+    const path = match[2].replace(/^\/w\d+(?=\/)/, "");
+    return `https://${host}${quality}${path}`;
+  }
+
   /// 单个漫画相关
   comic = {
     // 加载漫画信息
     loadInfo: async (id) => {
-      let res = await Network.get(`${this.baseUrl}/comic/${id}`);
-      if (res.status !== 200) {
-        throw "Invalid status code: " + res.status;
-      }
+      const res = await this.get(`${this.baseUrl}/comic/${encodeURIComponent(id)}`);
       let document = new HtmlDocument(res.body);
 
       let title = document.querySelector("h1.comics-detail__title").text.trim();
@@ -427,30 +470,7 @@ class Baozi extends ComicSource {
       let description = document
         .querySelector("p.comics-detail__desc")
         .text.trim();
-      let chapters = new Map();
-      let i = 0;
-      for (let c of document.querySelectorAll(
-        "div#chapter-items > div.comics-chapters > a > div > span"
-      )) {
-        chapters.set(i.toString(), c.text.trim());
-        i++;
-      }
-      for (let c of document.querySelectorAll(
-        "div#chapters_other_list > div.comics-chapters > a > div > span"
-      )) {
-        chapters.set(i.toString(), c.text.trim());
-        i++;
-      }
-      if (i === 0) {
-        // 将倒序的最新章节反转
-        const spans = Array.from(
-          document.querySelectorAll("div.comics-chapters > a > div > span")
-        ).reverse();
-        for (let c of spans) {
-          chapters.set(i.toString(), c.text.trim());
-          i++;
-        }
-      }
+      const chapters = this.parseChapters(document);
       let recommend = [];
       for (let c of document.querySelectorAll("div.recommend--item")) {
         if (c.querySelectorAll("div.tag-comic").length > 0) {
@@ -485,32 +505,13 @@ class Baozi extends ComicSource {
       });
     },
     loadEp: async (comicId, epId) => {
-      const images = [];
-
-      // App版链接
-      let currentPageUrl = `https://appcn.baozimh.com/baozimhapp/comic/chapter/${comicId}/0_${epId}.html`;
-
-      const res = await Network.get(currentPageUrl);
-      if (res.status !== 200) {
-        throw `Invalid status code: ${res.status}`;
-      }
-
+      const url = this.chapterUrl(comicId, epId);
+      const res = await this.get(url);
       const doc = new HtmlDocument(res.body);
-
-      // 解析当前页图片(App 版)
-      const imageNodes = doc.querySelectorAll(".comic-contain > .chapter-img");
-      imageNodes.forEach((imgNode) => {
-        let imgUrl = imgNode.querySelector(".comic-contain__item")?.attributes?.["data-src"];
-        if (imgUrl) {
-          const match = imgUrl.match(/^(https?:\/\/)?([^/\s:]+)(:\d+)?(\/[a-z]comic\/.*)/);
-          if (match) {
-            const domain = this.loadSetting("cdn_domains") === "" ? match[2] : this.loadSetting("cdn_domains");
-            imgUrl = `${match[1]}${domain}${this.loadSetting("image_quality")}${match[4]}`;
-          }
-          images.push(imgUrl);
-        }
-      });
-      return { images: images };
+      const images = doc.querySelectorAll(".comic-contain .comic-contain__item")
+        .map((node) => this.chapterImageUrl(node));
+      if (!images.length) throw new Error("包子漫画章节未返回正文图片");
+      return { images };
     },
   };
 }

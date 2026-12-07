@@ -21,13 +21,7 @@
         "name": "包子漫画",
         "fileName": "baozi.js",
         "key": "baozi",
-        "version": "1.1.6"
-    },
-    {
-        "name": "Picacg",
-        "fileName": "picacg.js",
-        "key": "picacg",
-        "version": "1.0.6"
+        "version": "1.1.7"
     },
     {
         "name": "nhentai",
@@ -111,18 +105,6 @@
         "version": "1.0.3"
     },
     {
-        "name": "Lanraragi",
-        "fileName": "lanraragi.js",
-        "key": "lanraragi",
-        "version": "1.2.0"
-    },
-    {
-        "name": "Komga",
-        "fileName": "komga.js",
-        "key": "komga",
-        "version": "1.0.1"
-    },
-    {
         "name": "カドコミ",
         "fileName": "comic_walker.js",
         "key": "comic_walker",
@@ -182,12 +164,6 @@
         "key": "hot_manga",
         "version": "1.0.1"
 	},
-    {
-        "name": "Kavita",
-        "fileName": "kavita.js",
-        "key": "kavita",
-        "version": "1.0.1"
-    },
     {
         "name": "嗨皮漫画",
         "fileName": "happy.js",
