@@ -3,6 +3,12 @@
         "name": "拷贝漫画",
         "fileName": "copy_manga.js",
         "key": "copy_manga",
+        "version": "1.4.3"
+    },
+    {
+        "name": "拷贝漫画(多账号)",
+        "fileName": "copy_manga_multi_accounts.js",
+        "key": "copy_manga_multi_accounts",
         "version": "1.4.1"
     },
     {
@@ -21,13 +27,13 @@
         "name": "Picacg",
         "fileName": "picacg.js",
         "key": "picacg",
-        "version": "1.0.5"
+        "version": "1.0.6"
     },
     {
         "name": "nhentai",
         "fileName": "nhentai.js",
         "key": "nhentai",
-        "version": "1.0.8"
+        "version": "1.1.0"
     },
     {
         "name": "紳士漫畫",
@@ -40,7 +46,7 @@
         "name": "ehentai",
         "fileName": "ehentai.js",
         "key": "ehentai",
-        "version": "1.1.8"
+        "version": "1.2.0"
     },
     {
         "name": "禁漫天堂",
@@ -53,14 +59,14 @@
         "name": "MangaDex",
         "fileName": "manga_dex.js",
         "key": "manga_dex",
-        "version": "1.1.0",
-        "description": "Account feature is not supported yet."
+        "version": "1.2.0",
+        "description": "Forum login and comments are supported."
     },
     {
         "name": "爱看漫",
         "fileName": "ikmmh.js",
         "key": "ikmmh",
-        "version": "1.0.5"
+        "version": "1.0.6"
     },
     {
         "name": "少年ジャンプ＋",
@@ -102,13 +108,13 @@
         "name": "漫蛙吧",
         "fileName": "manwaba.js",
         "key": "manwaba",
-        "version": "1.0.2"
+        "version": "1.0.3"
     },
     {
         "name": "Lanraragi",
         "fileName": "lanraragi.js",
         "key": "lanraragi",
-        "version": "1.1.0"
+        "version": "1.2.0"
     },
     {
         "name": "Komga",
@@ -138,7 +144,7 @@
         "name": "GoDa漫画",
         "fileName": "goda.js",
         "key": "goda",
-        "version": "1.0.0"
+        "version": "1.2.1"
     },
     {
         "name": "18漫画",
@@ -188,5 +194,12 @@
         "key": "happy",
         "version": "1.0.2",
         "description": "中国大陆及日韩IP无法访问，遇到403可以尝试切换其他地区网络"
+    },
+    {
+        "name": "MYCOMIC",
+        "fileName": "mycomic.js",
+        "key": "mycomic",
+        "version": "1.1.0",
+        "description": "mycomic.com漫画源, 遇到Cloudflare验证请在源设置中登录"
     }
 ]

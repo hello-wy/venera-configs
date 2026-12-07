@@ -84,11 +84,16 @@ class ComicWalker extends ComicSource {
 
     if (resp.status == 200) {
       const response = JSON.parse(resp.body);
-      const version = response?.results?.[0]?.version;
+      const version = response?.version ?? response?.results?.[0]?.version;
       if (version) this.latestVersion = version;
     }
 
-    await this.refreshToken();
+    try {
+      await this.refreshToken();
+    } catch (_) {
+      // The anonymous token service may be temporarily unavailable.
+      // Defer the failure until a request actually needs authentication.
+    }
   }
 
   explore = [
