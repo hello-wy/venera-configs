@@ -1,5 +1,6 @@
 const BAOZI_SITE = "https://www.baozimh.com";
 const BAOZI_DOMAIN = "baozimh.com";
+const BAOZI_PUBLIC_DOMAIN = "twmanga.com";
 const BAOZI_PAGE_LIMIT = 36;
 
 class Baozi extends ComicSource {
@@ -9,7 +10,7 @@ class Baozi extends ComicSource {
   // 唯一标识符
   key = "baozi";
 
-  version = "1.1.7";
+  version = "1.1.8";
 
   minAppVersion = "1.0.0";
 
@@ -30,15 +31,13 @@ class Baozi extends ComicSource {
       title: "主域名",
       type: "select",
       options: [
-        { value: BAOZI_DOMAIN, text: "www.baozimh.com" },
-        { value: "bzmgcn.com" },
-        { value: "baozimhcn.com" },
+        { value: BAOZI_PUBLIC_DOMAIN, text: "twmanga.com（默认）" },
+        { value: "www.baozimh.com", text: "www.baozimh.com（需网页验证）" },
         { value: "webmota.com" },
         { value: "kukuc.co" },
-        { value: "twmanga.com" },
         { value: "dinnerku.com" },
       ],
-      default: BAOZI_DOMAIN,
+      default: BAOZI_PUBLIC_DOMAIN,
     },
     cdn_domains: {
       title: "图片资源站域名",
@@ -75,14 +74,16 @@ class Baozi extends ComicSource {
     return this.loadSetting("language") || this.settings.language.default;
   }
   get domain() {
-    return this.loadSetting("domains") || this.settings.domains.default;
+    const domain = this.loadSetting("domains");
+    // Include the old default saved by version 1.1.7.
+    if (!domain || [BAOZI_DOMAIN, "bzmgcn.com", "baozimhcn.com"].includes(domain)) {
+      return BAOZI_PUBLIC_DOMAIN;
+    }
+    return domain;
   }
 
   get baseUrl() {
-    // These former Simplified Chinese hosts now redirect to www.baozimh.com.
-    if ([BAOZI_DOMAIN, "bzmgcn.com", "baozimhcn.com"].includes(this.domain)) {
-      return BAOZI_SITE;
-    }
+    if (this.domain === "www.baozimh.com") return BAOZI_SITE;
     return `https://${this.lang}.${this.domain}`;
   }
 
@@ -185,7 +186,7 @@ class Baozi extends ComicSource {
         let parts = document.querySelectorAll("div.index-recommend-items");
         let result = {};
         for (let part of parts) {
-          let title = part.querySelector("div.catalog-title").text.trim();
+          let title = part.querySelector(".catalog-title").text.trim();
           let comics = part
             .querySelectorAll("div.comics-card")
             .map((e) => this.parseComic(e));
@@ -193,6 +194,7 @@ class Baozi extends ComicSource {
             result[title] = comics;
           }
         }
+        if (!Object.keys(result).length) throw new Error("包子漫画首页未返回发现列表");
         return result;
       },
     },
@@ -435,7 +437,7 @@ class Baozi extends ComicSource {
       let cover = document.querySelector("div.l-content > div > div > amp-img")
         .attributes["src"];
       let author = document
-        .querySelector("h2.comics-detail__author")
+        .querySelector(".comics-detail__author")
         .text.trim();
       let tags = document
         .querySelectorAll("div.tag-list > span")
