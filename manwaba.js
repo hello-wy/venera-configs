@@ -1,93 +1,103 @@
 /** @type {import('./_venera_.js')} */
-class ManWaBa extends ComicSource {
-  // Note: The fields which are marked as [Optional] should be removed if not used
+const MANWABA_SITE = "https://www.manwacs.cc";
+const MANWABA_IMAGE_SOURCE = "https://tu.mwzu.cc";
+const MANWABA_IMAGE_PAGE_SIZE = 100;
+const MANWABA_AES_BLOCK_SIZE = 16;
+const MANWABA_AES_KEY_SIZE = 32;
 
-  // name of the source
+function isManwabaImage(bytes) {
+  const header = String.fromCharCode(...bytes.subarray(0, 12));
+  return header.startsWith("\xff\xd8\xff") ||
+    header.startsWith("\x89PNG\r\n\x1a\n") ||
+    header.startsWith("GIF87a") || header.startsWith("GIF89a") ||
+    (header.startsWith("RIFF") && header.slice(8) === "WEBP");
+}
+
+function decodeManwabaImage(buffer, key) {
+  if (isManwabaImage(new Uint8Array(buffer))) return buffer;
+
+  // 漫蛙网页将 AES-CBC 的 IV 放在密文前一个分组。
+  const iv = buffer.slice(0, MANWABA_AES_BLOCK_SIZE);
+  const ciphertext = buffer.slice(MANWABA_AES_BLOCK_SIZE);
+  if (!ciphertext.byteLength || ciphertext.byteLength % MANWABA_AES_BLOCK_SIZE !== 0) {
+    throw new Error("漫蛙图片的密文长度无效");
+  }
+  const bytes = new Uint8Array(Convert.decryptAesCbc(ciphertext, key, iv));
+  const padding = bytes[bytes.length - 1];
+  const imageSize = bytes.length - padding;
+  if (padding < 1 || padding > MANWABA_AES_BLOCK_SIZE ||
+      !bytes.subarray(imageSize).every((byte) => byte === padding) || !isManwabaImage(bytes)) {
+    throw new Error("漫蛙图片解码失败");
+  }
+  return bytes.buffer.slice(0, imageSize);
+}
+
+class ManWaBa extends ComicSource {
   name = "漫蛙吧";
 
-  // unique id of the source
   key = "manwaba";
 
-  version = "1.0.3";
+  version = "1.0.5";
 
   minAppVersion = "1.4.0";
 
-  // update url
   url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/manwaba.js";
 
-  //修改域名不能用问题
-  api = "https://mwuu.cc/api";
+  api = `${MANWABA_SITE}/api`;
 
-  init() {
-    /**
-     * Sends an HTTP request.
-     * @param {string} url - The URL to send the request to.
-     * @param {string} method - The HTTP method (e.g., GET, POST, PUT, PATCH, DELETE).
-     * @param {Object} params - The query parameters to include in the request.
-     * @param {Object} headers - The headers to include in the request.
-     * @param {string} payload - The payload to include in the request.
-     * @returns {Promise<Object>} The response from the request.
-     */
-    this.fetchJson = async (
-      url,
-      { method = "GET", params, headers, payload }
-    ) => {
-      if (params) {
-        let params_str = Object.keys(params)
-          .map((key) => `${key}=${params[key]}`)
-          .join("&");
-        url += `?${params_str}`;
-      }
-      let res = await Network.sendRequest(method, url, headers, payload);
-      if (res.status !== 200) {
-        throw `Invalid status code: ${res.status}, body: ${res.body}`;
-      }
-      let json = JSON.parse(res.body);
-      return json;
-    };
-    this.logger = {
-      error: (msg) => {
-        log("error", this.name, msg);
-      },
-      info: (msg) => {
-        log("info", this.name, msg);
-      },
-      warn: (msg) => {
-        log("warning", this.name, msg);
-      },
-    };
+  imageKeyRequest;
+
+  getImageKey() {
+    this.imageKeyRequest ??= this.fetchImageKey().catch((error) => {
+      this.imageKeyRequest = undefined;
+      throw error;
+    });
+    return this.imageKeyRequest;
   }
 
-  // explore page list
+  async fetchImageKey() {
+    const script = await Network.get(`${MANWABA_SITE}/static/assets/js/base.js`);
+    if (script.status !== 200) {
+      throw new Error(`漫蛙图片配置请求失败（HTTP ${script.status}）`);
+    }
+    const match = script.body.match(/\bAES_KEY\s*[:=]\s*(["'])([^"']+)\1/);
+    if (!match) throw new Error("漫蛙网页缺少图片解码参数");
+    return Convert.encodeUtf8(match[2]).slice(0, MANWABA_AES_KEY_SIZE);
+  }
+
+  async fetchChapterImages(epId, page) {
+    const result = await this.fetchJson(`${this.api}/comic/image/${epId}`, {
+      params: {
+        page,
+        page_size: MANWABA_IMAGE_PAGE_SIZE,
+        image_source: encodeURIComponent(MANWABA_IMAGE_SOURCE),
+      },
+    });
+    if (result.code !== 200) {
+      throw new Error(`漫蛙章节 ${epId} 第 ${page} 页请求失败（${result.code}） ${result.msg}`);
+    }
+    const { images, pagination } = result.data;
+    return { urls: images.map(({ url }) => url), pagination };
+  }
+
+  async fetchJson(url, { method = "GET", params, headers, payload } = {}) {
+    const query = params && Object.entries(params).map(([key, value]) => `${key}=${value}`).join("&");
+    const requestUrl = query ? `${url}?${query}` : url;
+    const res = await Network.sendRequest(method, requestUrl, headers, payload);
+    if (res.status !== 200) {
+      throw new Error(`Invalid status code: ${res.status}, body: ${res.body}`);
+    }
+    return JSON.parse(res.body);
+  }
+
   explore = [
     {
-      // title of the page.
-      // title is used to identify the page, it should be unique
       title: this.name,
-
-      /// multiPartPage or multiPageComicList or mixed
       type: "singlePageWithMultiPart",
-
-      /**
-       * load function
-       * @param page {number | null} - page number, null for `singlePageWithMultiPart` type
-       * @returns {{}}
-       * - for `multiPartPage` type, return [{title: string, comics: Comic[], viewMore: PageJumpTarget}]
-       * - for `multiPageComicList` type, for each page(1-based), return {comics: Comic[], maxPage: number}
-       * - for `mixed` type, use param `page` as index. for each index(0-based), return {data: [], maxPage: number?}, data is an array contains Comic[] or {title: string, comics: Comic[], viewMore: string?}
-       */
-      load: async (page) => {
-        let params = {
-          page: 1,
-          pageSize: 6,
-          type: "",
-          flag: false,
-        };
-        const url = `${this.api}/home`;
-        const data = await this.fetchJson(url, { params }).then(
-          (res) => res.data
-        );
-        let magnaList = {
+      load: async () => {
+        const params = { page: 1, pageSize: 6, type: "", flag: false };
+        const { data } = await this.fetchJson(`${this.api}/home`, { params });
+        const groups = {
           热门: data.comicList,
           最新完整版: data.gufengList,
           最新更新: data.xuanhuanList,
@@ -102,131 +112,59 @@ class ManWaBa extends ComicSource {
             tags: comic.tags.split(","),
           });
         }
-        let result = {};
-        for (let key in magnaList) {
-          result[key] = magnaList[key].map(parseComic);
-        }
-        return result;
+        return Object.fromEntries(
+          Object.entries(groups).map(([title, comics]) => [title, comics.map(parseComic)])
+        );
       },
     },
   ];
 
-  // categories
+  categoryPaths = Object.freeze({
+    "全部": "/cate",
+    "热血": "/cate/hotblooded",
+    "玄幻": "/cate/xuanhuan",
+    "恋爱": "/cate/romance",
+    "冒险": "/cate/adventure",
+    "古风": "/cate/historical",
+    "都市": "/cate/urban",
+    "穿越": "/cate/transmigration",
+    "奇幻": "/cate/fantasy",
+    "其他": "/cate",
+    "搞笑": "/cate/comedy",
+    "少男": "/cate/shounen",
+    "战斗": "/cate/action",
+    "重生": "/cate/rebirth",
+    "逆袭": "/cate/counterattack",
+    "爆笑": "/cate/hilarious",
+    "少年": "/cate/youth",
+    "后宫": "/cate",
+    "系统": "/cate/system",
+    "BL": "/cate/bl",
+    "韩漫": "/cate/manhwa",
+    "完整版": "/cate/fullversion",
+    "19r": "/cate/19plus",
+    "台版": "/cate/taiwanver",
+  });
+
   category = {
-    /// title of the category page, used to identify the page, it should be unique
     title: this.name,
-    parts: [
-      {
-        // title of the part
-        name: "类型",
-
-        // fixed or random or dynamic
-        // if random, need to provide `randomNumber` field, which indicates the number of comics to display at the same time
-        // if dynamic, need to provide `loader` field, which indicates the function to load comics
-        type: "fixed",
-
-        // Remove this if type is dynamic
-        categories: [
-          "全部",
-          "热血",
-          "玄幻",
-          "恋爱",
-          "冒险",
-          "古风",
-          "都市",
-          "穿越",
-          "奇幻",
-          "其他",
-          "搞笑",
-          "少男",
-          "战斗",
-          "重生",
-          "逆袭",
-          "爆笑",
-          "少年",
-          "后宫",
-          "系统",
-          "BL",
-          "韩漫",
-          "完整版",
-          "19r",
-          "台版",
-        ],
-
-        itemType: "category",
-        categoryParams: [
-          "",
-          "热血",
-          "玄幻",
-          "恋爱",
-          "冒险",
-          "古风",
-          "都市",
-          "穿越",
-          "奇幻",
-          "其他",
-          "搞笑",
-          "少男",
-          "战斗",
-          "重生",
-          "逆袭",
-          "爆笑",
-          "少年",
-          "后宫",
-          "系统",
-          "BL",
-          "韩漫",
-          "完整版",
-          "19r",
-          "台版",
-        ],
-      },
-    ],
-    // enable ranking page
+    parts: [{
+      name: "类型",
+      type: "fixed",
+      itemType: "category",
+      categories: Object.keys(this.categoryPaths),
+      categoryParams: Object.keys(this.categoryPaths).map((label) => label === "全部" ? "" : label),
+    }],
     enableRankingPage: false,
   };
 
-  /// category comic loading related
   categoryComics = {
-    /**
-     * load comics of a category
-     * @param category {string} - category name
-     * @param param {string?} - category param
-     * @param options {string[]} - options from optionList
-     * @param page {number} - page number
-     * @returns {Promise<{comics: Comic[], maxPage: number}>}
-     */
     load: async (category, param, options, page) => {
-      let pathMap = {
-        "": "/cate",
-        "热血": "/cate/hotblooded",
-        "玄幻": "/cate/xuanhuan",
-        "恋爱": "/cate/romance",
-        "冒险": "/cate/adventure",
-        "古风": "/cate/historical",
-        "都市": "/cate/urban",
-        "穿越": "/cate/transmigration",
-        "奇幻": "/cate/fantasy",
-        "搞笑": "/cate/comedy",
-        "少男": "/cate/shounen",
-        "战斗": "/cate/action",
-        "重生": "/cate/rebirth",
-        "逆袭": "/cate/counterattack",
-        "爆笑": "/cate/hilarious",
-        "少年": "/cate/youth",
-        "系统": "/cate/system",
-        "BL": "/cate/bl",
-        "韩漫": "/cate/manhwa",
-        "完整版": "/cate/fullversion",
-        "19r": "/cate/19plus",
-        "台版": "/cate/taiwanver",
-      };
-      let url = this.api + pathMap[param] || "/cate";
-      let payload = JSON.stringify({
-        page: {
-          page: page,
-          pageSize: 10,
-        },
+      const hasCategoryPath = Object.prototype.hasOwnProperty.call(this.categoryPaths, param);
+      const path = hasCategoryPath ? this.categoryPaths[param] : "/cate";
+      const url = this.api + path;
+      const payload = JSON.stringify({
+        page: { page, pageSize: 10 },
         category: "comic",
         sort: parseInt(options[2]),
         comic: {
@@ -234,24 +172,13 @@ class ManWaBa extends ComicSource {
           day: parseInt(options[1]),
           tag: param,
         },
-        video: {
-          year: 0,
-          typeId: 0,
-          typeId1: 0,
-          area: "",
-          lang: "",
-          status: -1,
-          day: 0,
-        },
-        novel: {
-          status: -1,
-          day: 0,
-          sortId: 0,
-        },
+        video: { year: 0, typeId: 0, typeId1: 0, area: "", lang: "", status: -1, day: 0 },
+        novel: { status: -1, day: 0, sortId: 0 },
       });
 
-      let data = await this.fetchJson(url, {
+      const data = await this.fetchJson(url, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         payload,
       }).then((res) => res.data.list);
 
@@ -271,50 +198,21 @@ class ManWaBa extends ComicSource {
         maxPage: 100,
       };
     },
-    // provide options for category comic loading
     optionList: [
+      { options: ["2-全部", "0-连载中", "1-已完结"] },
       {
-        options: ["2-全部", "0-连载中", "1-已完结"],
+        options: ["0-全部", "1-周一", "2-周二", "3-周三", "4-周四", "5-周五", "6-周六", "7-周日"],
       },
-      {
-        options: [
-          "0-全部",
-          "1-周一",
-          "2-周二",
-          "3-周三",
-          "4-周四",
-          "5-周五",
-          "6-周六",
-          "7-周日",
-        ],
-      },
-      {
-        options: ["0-更新", "1-新作", "2-畅销", "3-热门", "4-收藏"],
-      },
+      { options: ["0-更新", "1-新作", "2-畅销", "3-热门", "4-收藏"] },
     ],
   };
 
-  /// search related
   search = {
-    /**
-     * load search result
-     * @param keyword {string}
-     * @param options {string[]} - options from optionList
-     * @param page {number}
-     * @returns {Promise<{comics: Comic[], maxPage: number}>}
-     */
     load: async (keyword, options, page) => {
       const pageSize = 20;
-      let url = `${this.api}/search`;
-      let params = {
-        keyword,
-        type: "mh",
-        page,
-        pageSize,
-      };
-      let data = await this.fetchJson(url, { params }).then((res) => res.data);
-      let total = data.total;
-      let comics = data.list.map((item) => {
+      const params = { keyword, type: "mh", page, pageSize };
+      const { data } = await this.fetchJson(`${this.api}/search`, { params });
+      const comics = data.list.map((item) => {
         return new Comic({
           id: item.id.toString(),
           title: item.title,
@@ -325,7 +223,7 @@ class ManWaBa extends ComicSource {
           status: item.status == 0 ? "连载中" : "已完结",
         });
       });
-      let maxPage = Math.ceil(total / pageSize);
+      const maxPage = Math.ceil(data.total / pageSize);
       return {
         comics,
         maxPage,
@@ -333,40 +231,17 @@ class ManWaBa extends ComicSource {
     },
   };
 
-  /// single comic related
   comic = {
-    /**
-     * load comic info
-     * @param id {string}
-     * @returns {Promise<ComicDetails>}s
-     */
     loadInfo: async (id) => {
-      let url = `${this.api}/comic/${id}`;
-      let data = await this.fetchJson(url, { payload: undefined }).then(
-        (res) => res.data
-      );
-      this.logger.warn(`loadInfo: ${data}`);
-      let chapterId = data.id;
-      let chapterApi = `${this.api}/comic/chapter`;
-      let params = {
-        comicId: chapterId,
-        page: 1,
-        pageSize: 1,
-      };
-      let pageRes = await this.fetchJson(chapterApi, { params });
-      let total = pageRes.pagination.total;
-
-      let chapterRes = await this.fetchJson(chapterApi, {
-        params: {
-          ...params,
-          pageSize: total,
-        },
+      const { data } = await this.fetchJson(`${this.api}/comic/${id}`);
+      log("warning", this.name, `loadInfo: ${data}`);
+      const chapterApi = `${this.api}/comic/chapter`;
+      const params = { comicId: data.id, page: 1, pageSize: 1 };
+      const { pagination } = await this.fetchJson(chapterApi, { params });
+      const chapterRes = await this.fetchJson(chapterApi, {
+        params: { ...params, pageSize: pagination.total },
       });
-      let chapterList = chapterRes.data;
-      let chapters = new Map();
-      chapterList.forEach((item) => {
-        chapters.set(item.id.toString(), item.title.toString());
-      });
+      const chapters = new Map(chapterRes.data.map((item) => [String(item.id), String(item.title)]));
 
       return new ComicDetails({
         title: data.title.toString(),
@@ -381,31 +256,23 @@ class ManWaBa extends ComicSource {
         updateTime: new Date(data.editTime * 1000).toLocaleDateString(),
       });
     },
-    /**
-     * load images of a chapter
-     * @param comicId {string}
-     * @param epId {string?}
-     * @returns {Promise<{images: string[]}>}
-     */
     loadEp: async (comicId, epId) => {
-      let imgApi = `${this.api}/comic/image/${epId}`;
-      let params = {
-        page: 1,
-        pageSize: 1,
-        imageSource: "https://tu.mhttu.cc",
-      };
-      let pageNum = await this.fetchJson(imgApi, {
-        params,
-      }).then((res) => res.data.pagination.total);
-      let imageRes = await this.fetchJson(imgApi, {
-        params: {
-          ...params,
-          page_size: pageNum,
-        },
-      }).then((res) => res.data.images);
-      let images = imageRes.map((item) => item.url);
+      const firstPage = 1;
+      const { urls, pagination } = await this.fetchChapterImages(epId, firstPage);
+      const images = [...urls];
+      for (let page = firstPage + 1; page <= pagination.total_pages; page++) {
+        const next = await this.fetchChapterImages(epId, page);
+        images.push(...next.urls);
+      }
+      if (images.length === 0 || images.length !== pagination.total) {
+        throw new Error(`漫蛙章节 ${epId} 图片数量异常（${images.length}/${pagination.total}）`);
+      }
+      return { images };
+    },
+    onImageLoad: async () => {
+      const key = await this.getImageKey();
       return {
-        images,
+        onResponse: (buffer) => decodeManwabaImage(buffer, key),
       };
     },
   };
